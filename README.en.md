@@ -35,6 +35,7 @@ Ordering:
 - Batch multiple links in one paste: each link is detected automatically and listed in the dialog (playlists show their item count); pick what you want and download them all
 - Image posts detected automatically (Douyin/RedNote/Telegram): the dialog offers "images · N" — download what's actually there; Douyin Live Photos are saved in full (still image + motion clip, as a pair; sign in to Douyin under Settings → Accounts; RedNote/Telegram image posts are stills); video posts keep the usual video/audio options, and the cover is always downloaded automatically
 - The input clears itself after ordering; copy a new link, come back, and tap the clipboard chip to bring it in
+- If YouTube asks "confirm you're not a bot", paste a `cookies.txt` exported from a logged-in desktop browser under Settings → YouTube cookies.txt to bypass it
 
 Queue:
 

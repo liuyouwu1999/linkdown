@@ -1,6 +1,7 @@
 package top.linkdown.android.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,12 +25,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import top.linkdown.android.LOGIN_PLATFORMS
 import top.linkdown.android.LoginHubActivity
@@ -70,6 +79,10 @@ fun SettingsScreen(
     var checkStatus by remember { mutableStateOf<String?>(null) }
     var offer by remember { mutableStateOf<AppUpdater.LatestRelease?>(null) }
     var installing by remember { mutableStateOf<AppUpdater.LatestRelease?>(null) }
+ // YouTube cookies.txt 导入状态（弹窗在收尾处渲染，须提到 Column 作用域外）
+    var ytHasCookie by remember { mutableStateOf(false) }
+    var showYtDialog by remember { mutableStateOf(false) }
+    var showYtClear by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(modifier = modifier.fillMaxSize().background(c.background)) {
  // 细棚条（同货架页，矮版 10dp 含 3dp 底缘）
@@ -134,6 +147,7 @@ fun SettingsScreen(
             LifecycleResumeEffect(Unit) {
  // 回前台刷新（登录中心存完 cookie 回来状态即准）；与 LoginHubActivity 同款口径
                 cookieStatus = LOGIN_PLATFORMS.associateWith { CookieStore.existing(it, context.filesDir) != null }
+                ytHasCookie = CookieStore.youtube(context.filesDir) != null
                 onPauseOrDispose { }
             }
             PixelPanel {
@@ -148,7 +162,30 @@ fun SettingsScreen(
                     icon = Sprites.KEY,
                     onClick = { context.startActivity(Intent(context, LoginHubActivity::class.java)) },
                 )
-                OptionNote("YouTube / Instagram / X / TikTok / SoundCloud 暂不支持自动登录")
+                OptionNote("YouTube / Instagram / X / TikTok / SoundCloud 暂不支持自动登录（YouTube 可在下方导入 cookies.txt）")
+            }
+            Spacer(Modifier.height(11.dp))
+ // —— YouTube cookies.txt 导入（YouTube 风控按出口 IP 判机器人，必须带登录 cookie）——
+            PixelPanel {
+                PixelPanelLabel(Sprites.NOTE, "YouTube cookies.txt")
+                CookieStatusRow("YouTube", ytHasCookie)
+                Spacer(Modifier.height(7.dp))
+                PixelButton(
+                    "导入 cookies.txt",
+                    fontSize = 15.sp,
+                    icon = Sprites.NOTE,
+                    onClick = { showYtDialog = true },
+                )
+                if (ytHasCookie) {
+                    Spacer(Modifier.height(7.dp))
+                    PixelButton(
+                        "清除 YouTube cookie",
+                        style = PixelButtonStyle.NEUTRAL,
+                        fontSize = 13.sp,
+                        onClick = { showYtClear = true },
+                    )
+                }
+                OptionNote("YouTube 提示人机验证时：用电脑浏览器登录 youtube.com，用扩展导出 cookies.txt，把全文粘进来")
             }
             Spacer(Modifier.height(11.dp))
  // —— 检查更新（应用内升级：GitHub Releases 固定名资产直链，境内经镜像前缀代理）——
@@ -192,6 +229,29 @@ fun SettingsScreen(
                 )
             }
         }
+ // YouTube cookies.txt 导入弹窗 + 清除确认（cookie 只在此处手导，登录中心不覆盖 YouTube）
+        if (showYtDialog) {
+            YoutubeCookieImportDialog(
+                onDismiss = { showYtDialog = false },
+                onSaved = {
+                    showYtDialog = false
+                    ytHasCookie = CookieStore.youtube(context.filesDir) != null
+                },
+            )
+        }
+        if (showYtClear) {
+            PixelConfirmDialog(
+                title = "清除 YouTube cookie？",
+                message = "清除后下载 YouTube 不再携带登录态，可能再次触发人机验证。",
+                confirmText = "清 除",
+                onConfirm = {
+                    CookieStore.delete("youtube", context.filesDir)
+                    ytHasCookie = false
+                    showYtClear = false
+                },
+                onDismiss = { showYtClear = false },
+            )
+        }
  // 升级弹窗（发现新版 → 下载进度 → 签名校验 → 安装器）
         offer?.let { release ->
             UpdateOfferDialog(
@@ -203,6 +263,62 @@ fun SettingsScreen(
         }
         installing?.let { release ->
             UpdateInstallFlow(release = release, onDismiss = { installing = null })
+        }
+    }
+}
+
+/** YouTube cookies.txt 导入弹窗：多行粘贴框 + 保存校验（Netscape 格式，至少一条有效行）。 */
+@Composable
+private fun YoutubeCookieImportDialog(onDismiss: () -> Unit, onSaved: () -> Unit) {
+    val c = PixelTheme.colors
+    val context = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var focused by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = onDismiss) {
+        PixelPanel {
+            Text("导入 YouTube cookies.txt", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            Text("用已登录 YouTube 的浏览器导出 cookies.txt，把全文粘贴到此：", color = c.textSecondary,
+                fontSize = 12.sp, lineHeight = 18.sp)
+            Spacer(Modifier.height(8.dp))
+            val shape = RoundedCornerShape(8.dp)
+            Box(
+                Modifier.fillMaxWidth().height(140.dp)
+                    .drawBehind {
+                        drawRoundRect(c.panelShadow, topLeft = Offset(3.dp.toPx(), 3.dp.toPx()),
+                            cornerRadius = CornerRadius(8.dp.toPx()))
+                    }
+                    .background(Color.White, shape)
+                    .border(2.dp, if (focused) c.primary else c.outline, shape)
+                    .padding(8.dp),
+            ) {
+                BasicTextField(
+                    value = text, onValueChange = { text = it; error = null },
+                    textStyle = TextStyle(color = c.textPrimary, fontSize = 12.sp, fontFamily = FusionPixel),
+                    cursorBrush = SolidColor(c.primary),
+                    modifier = Modifier.fillMaxSize()
+                        .onFocusChanged { focused = it.isFocused },
+                )
+                if (text.isEmpty()) Text("# Netscape HTTP Cookie File…", color = c.textSecondary, fontSize = 12.sp)
+            }
+            error?.let {
+                Text(it, color = c.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PixelButton("取 消", style = PixelButtonStyle.NEUTRAL, onClick = onDismiss,
+                    modifier = Modifier.weight(1f))
+                PixelButton("保 存", onClick = {
+                    if (CookieStore.importYoutubeCookies(text, context.filesDir) != null) {
+                        android.widget.Toast.makeText(context, "已保存 YouTube cookie，可回主页下载", android.widget.Toast.LENGTH_LONG).show()
+                        onSaved()
+                    } else {
+                        error = "内容不是有效的 cookies.txt（需要 Netscape 格式的 cookie 行）"
+                    }
+                }, modifier = Modifier.weight(1f))
+            }
         }
     }
 }

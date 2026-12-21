@@ -345,7 +345,7 @@ class SingleDownloadPipeline(
  // 协程取消穿透（技术债③）：模式段 rethrow 到这里同样不能吞，否则仍会被折成 Failed
             throw ce
         } catch (t: Throwable) {
-            _state.value = classifyDownloadFailure(t)
+            _state.value = classifyDownloadFailure(t, PlatformDirs.dirFor(url))
         } finally {
             currentRunId = null
             busy = false
@@ -361,11 +361,12 @@ class SingleDownloadPipeline(
  * - 其余 → ErrorMapper.humanize
  * top-level internal：JVM 单测直测（管道类持 Context 不可在宿主直构）。
  */
-internal fun classifyDownloadFailure(t: Throwable): PipelineState = when (t) {
+internal fun classifyDownloadFailure(t: Throwable, platform: String? = null): PipelineState = when (t) {
     is EngineCancelledException -> PipelineState.Cancelled
     is CancellationException -> throw t
     is EngineException -> PipelineState.Failed(t.message ?: "下载失败")
-    else -> PipelineState.Failed(ErrorMapper.humanize(t))
+    else -> PipelineState.Failed(
+        ErrorMapper.humanize(t, platform?.takeIf { it.isNotBlank() && it != "其他" }))
 }
 
 /**

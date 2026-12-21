@@ -42,4 +42,19 @@ class ErrorMapperTest {
         assertEquals("下载失败：未知错误", ErrorMapper.humanize(RuntimeException()))
         assertEquals("下载失败：未知错误", ErrorMapper.humanize(RuntimeException("")))
     }
+    @Test fun `youtube bot check maps to cookie import guidance`() {
+        val msg = "ERROR: [youtube] 4QO1Io4IrOE: Sign in to confirm you're not a bot. " +
+                  "This helps protect our community. Use --cookies-from-browser or --cookies for the authentication."
+        assertEquals("YouTube 把当前网络判成了机器人，需要在设置页导入 YouTube cookies.txt（用已登录 YouTube 的浏览器导出）",
+            ErrorMapper.humanize(e(msg), "YouTube"))
+ // 其它平台同签名给出通用提示（不冒充 YouTube）
+        assertEquals("平台要求登录验证，请稍后重试或到设置页导入该平台 cookie",
+            ErrorMapper.humanize(e(msg), "Twitter"))
+        assertEquals("平台要求登录验证，请稍后重试或到设置页导入该平台 cookie",
+            ErrorMapper.humanize(e(msg)))
+    }
+    @Test fun `age wall still beats bot check branch and stays login prompt`() {
+        assertEquals("需要登录：请在主页「登录账号」里登录 YouTube",
+            ErrorMapper.humanize(e("ERROR: [youtube] abc: Sign in to confirm your age"), "YouTube"))
+    }
 }

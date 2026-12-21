@@ -2,6 +2,7 @@ package top.linkdown.android.cookies
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -58,9 +59,46 @@ class CookieStoreTest {
         val root = tempRoot()
         try {
             seed(root, "bilibili"); seed(root, "netease") // cookie 文件存在也不串台
-            assertNull(CookieStore.forUrl("https://www.youtube.com/watch?v=x", "abc", root))
             assertNull(CookieStore.forUrl("https://v.douyin.com/abcd/", null, root))
             assertNull(CookieStore.forUrl("https://www.qishui.com/s/123", null, root))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun `YouTube 路由选 youtube_txt 无文件则 null`() {
+        val root = tempRoot()
+        try {
+            val url = "https://www.youtube.com/watch?v=4QO1Io4IrOE"
+            assertNull("无 cookie 文件 → null（匿名照常尝试）", CookieStore.forUrl(url, null, root))
+            val f = seed(root, "youtube")
+            assertEquals("有 youtube.txt → 传给 yt-dlp", f, CookieStore.forUrl(url, null, root))
+            assertEquals("短链 youtu.be 同归 YouTube", f, CookieStore.forUrl("https://youtu.be/abc", "ignored", root))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun `importYoutubeCookies 有效内容落盘并自动补 magic 头`() {
+        val root = tempRoot()
+        try {
+            val raw = ".youtube.com\tTRUE\t/\tTRUE\t1893456000\tSAPISID\txyz\n" +
+                      ".youtube.com\tTRUE\t/\tTRUE\t1893456000\tVISITOR_INFO1_LIVE\tabc"
+            val f = CookieStore.importYoutubeCookies(raw, root)!!
+            assertEquals(File(File(root, "cookies"), "youtube.txt"), f)
+            assertTrue("应自动补 Netscape magic 头", f.readText().startsWith(NetscapeCookieFile.MAGIC_HEADER))
+            assertEquals(2, NetscapeCookieFile.parse(f.readText()).size)
+            assertEquals(f, CookieStore.forUrl("https://youtu.be/abc", null, root))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun `importYoutubeCookies 保留原有 magic 头且拒绝垃圾内容和空串`() {
+        val root = tempRoot()
+        try {
+            val good = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1893456000\tSAPISID\txyz\n"
+            val f = CookieStore.importYoutubeCookies(good, root)!!
+            assertTrue("不应重复 magic 头", f.readText().indexOf(NetscapeCookieFile.MAGIC_HEADER) == 0)
+            assertNull("空串拒绝", CookieStore.importYoutubeCookies("   \n ", root))
+            assertNull("非 cookie 文本拒绝", CookieStore.importYoutubeCookies("hello world 不是 cookie 文件", root))
+            assertNull("无有效行（只有注释）拒绝",
+                CookieStore.importYoutubeCookies("# Netscape HTTP Cookie File\n# only comment\n", root))
+            assertEquals("坏输入不覆盖已存文件", f.readText(), CookieStore.youtube(root)!!.readText())
         } finally { root.deleteRecursively() }
     }
 
