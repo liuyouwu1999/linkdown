@@ -26,8 +26,8 @@ import java.util.concurrent.TimeUnit
 /**
  * 小红书引擎（解析键照 XHS-Downloader 开源实现逐字对齐，2026-10）。
  * 分享链流程：xhslink.com/<码> 302 到 xiaohongshu.com/explore/<noteId>?xsec_token=<token>
- * （分享链接自带 token，token 与 note_id 必须配对使用）→ 页面 HTML 内嵌
- * `window.__INITIAL_STATE__` JSON（含 undefined/new Map 需清洗）→
+ * （分享链接自带 token，token 与 note_id 必须配对使用）→ 页面按链接自己的路径和参数原样请求
+ * （[fetchPage]）→ 页面 HTML 内嵌 `window.__INITIAL_STATE__` JSON（含 undefined/new Map/new Set 需清洗）→
  * noteDetailMap[noteId].note →
  * - 视频笔记：video.consumer.originVideoKey 直链（sns-video-bd.xhscdn.com/<key>）优先，
  * 否则 video.media.stream.<清晰度>[] 按 height 取最高（backupUrls[0] 优先于 masterUrl）。
@@ -79,8 +79,7 @@ class XhsEngine(
     private suspend fun doProbe(url: String, cookies: File?, runId: String): ProbeInfo {
         val resolved = resolve(url)
         val noteId = noteIdOf(resolved) ?: throw EngineException(NO_ID_MESSAGE)
-        val token = tokenOf(resolved)
-        val html = fetchPage(noteId, token)
+        val html = fetchPage(resolved)
         println("XHS html len=" + html.length + " hasState=" + html.contains("__INITIAL_STATE__") + " head=" + html.take(80))
         val state = extractState(html) ?: throw EngineException(STATE_FAIL_MESSAGE)
         val note = noteOf(state, noteId) ?: throw EngineException(STATE_FAIL_MESSAGE)
@@ -153,13 +152,17 @@ class XhsEngine(
         }?.takeIf { it.matches(ID_RE) }
     }
 
-    private fun tokenOf(url: String): String? =
-        runCatching { URI(url).let { u -> u.rawQuery?.let { q -> q.split("&").firstOrNull { it.startsWith("xsec_token=") }?.substringAfter("=") } } }.getOrNull()
-
-    private fun fetchPage(noteId: String, token: String?): String {
-        val query = if (token.isNullOrEmpty()) "" else "?xsec_token=$token"
+    /**
+     * 页面按分享链接自己的路径和全部查询参数原样请求。小红书对 xsec_token 的校验连带路径与 xsec_source：
+     * App「分享→复制链接」给的是 /discovery/item/<id>?xsec_source=app_share&…，只取 token 重拼到
+     * /explore/<id>?xsec_token= 会被 302 到安全拦截页（2026-12-24 实测 3/3），原样请求正常（3/3）。
+     * host 取 [xhsBaseUrl]（单测注入缝）；调用前 [doProbe] 已用 [noteIdOf] 校验过链接是笔记页形态。
+     */
+    private fun fetchPage(pageUrl: String): String {
+        val uri = URI(pageUrl)
+        val target = xhsBaseUrl + uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
         client.newCall(
-            Request.Builder().url("$xhsBaseUrl/explore/$noteId$query")
+            Request.Builder().url(target)
                 .header("User-Agent", UA).build()
         ).execute().use { resp ->
             val dbg = resp.body?.string() ?: ""
@@ -169,13 +172,14 @@ class XhsEngine(
         }
     }
 
- /** __INITIAL_STATE__ 提取：取含该标记的 script 内文，剥前缀、清洗 undefined/new Map 后 JSON 解析。 */
+ /** __INITIAL_STATE__ 提取：取含该标记的 script 内文，剥前缀、清洗 undefined/new Map/new Set 后 JSON 解析。 */
     private fun extractState(html: String): JsonObject? {
         val marker = "window.__INITIAL_STATE__="
         val start = html.indexOf(marker).takeIf { it >= 0 } ?: return null
         val scriptEnd = html.indexOf("</script>", start).takeIf { it >= 0 } ?: html.length
         val raw = html.substring(start + marker.length, scriptEnd)
         val cleaned = raw.replace("new Map([])", "[]")
+            .replace("new Set([])", "[]")
             .replace(Regex("\\bundefined\\b"), "null")
         return runCatching { Json.parseToJsonElement(cleaned).jsonObject }.getOrNull()
     }

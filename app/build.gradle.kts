@@ -12,8 +12,8 @@ android {
         applicationId = "top.linkdown.android"
         minSdk = 29
         targetSdk = 37
-        versionCode = 17
-        versionName = "1.0.0.16"
+        versionCode = 18
+        versionName = "1.0.0.17"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"
@@ -53,7 +53,7 @@ android {
 }
 
 dependencies {
-    implementation("com.github.liuyouwu1999:linkdown-ytdlp-android:2.0.4") // 本 fork 经 JitPack 分发（坐标=com.github.<user>，与上游 2.0.2 不同名无遮蔽）；per-run 取消 + --flat-playlist 白名单第 5 项
+    implementation("com.github.liuyouwu1999:linkdown-ytdlp-android:2.0.5") // 本 fork 经 JitPack 分发（坐标=com.github.<user>，与上游 2.0.2 不同名无遮蔽）；per-run 取消 + --flat-playlist 白名单第 5 项
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0") // probe：JsonParser 树遍历（无 schema/无编译插件）
     implementation("androidx.datastore:datastore-preferences:1.1.7") // 队列持久化（Preferences，JSON 列表）
     implementation(libs.okhttp) // 抖音/汽水引擎 HTTP

@@ -92,6 +92,8 @@ window.__INITIAL_STATE__={
  // 可按用例改写的桩
     private var stateBody: String = ""
     private var stateCode = 200
+ // 非空时模拟小红书风控：笔记页只认这一种「路径?参数」，其余 302 到安全拦截页
+    private var pageRequestOnly: String? = null
     private var videoResponse: MockResponse = MockResponse().setResponseCode(200)
     private var imgResponse: MockResponse = MockResponse().setResponseCode(200)
     private var coverResponse: MockResponse = MockResponse().setResponseCode(200)
@@ -107,10 +109,14 @@ window.__INITIAL_STATE__={
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requestLog += request.method + " " + request.path
                 return when {
-                    request.path?.startsWith("/explore/") == true -> {
-                        if (stateCode != 200) MockResponse().setResponseCode(stateCode)
+                    request.path?.startsWith("/explore/") == true || request.path?.startsWith("/discovery/") == true -> {
+                        if (pageRequestOnly != null && request.path != pageRequestOnly)
+                            MockResponse().setResponseCode(302).setHeader("Location", "/404/sec_test")
+                        else if (stateCode != 200) MockResponse().setResponseCode(stateCode)
                         else MockResponse().setResponseCode(200).setBody(stateBody)
                     }
+                    request.path?.startsWith("/404/") == true ->
+                        MockResponse().setResponseCode(200).setBody("<!doctype html><html><body>安全验证</body></html>")
                     request.path?.contains("master1080") == true ||
                         request.path?.contains("video.mp4") == true -> videoResponse
                     request.path?.contains("b1080") == true ||
@@ -244,6 +250,45 @@ window.__INITIAL_STATE__={
         val urls = info.playUrl!!.split(";")
         assertEquals(2, urls.size)
         assertTrue(urls[0].contains("/img/1.jpg"))
+    }
+
+    @Test fun probe_state含newSet_清洗为空数组后可解析() = runBlocking {
+ // 页面 state 里除 new Map([]) 外还会出现 new Set([])，不清洗则整段 JSON 解析失败
+ //（XHS-Downloader 2026-10-18「修复部分作品解析报错」同款处理）
+        val e = startServer("image")
+        val base = server!!.url("/").toString().trimEnd('/')
+        stateBody = """
+            window.__INITIAL_STATE__={"note":{"noteDetailMap":{"$NOTE_ID":{"note":{
+              "type":"normal","title":"带 Set 的笔记","desc":undefined,
+              "user":{"nickname":"作者昵称"},
+              "tagList":new Set([]),
+              "imageList":[{"urlDefault":"$base/img/1.jpg"}]
+            }}}},"trace":new Map([])}
+        """.trimIndent()
+        val info = e.probe("http://localhost:1/explore/$NOTE_ID?xsec_token=TK", cookies = null)
+        assertEquals("带 Set 的笔记", info.title)
+        assertTrue(info.hasImages)
+        assertEquals(1, info.playUrl!!.split(";").size)
+    }
+
+    @Test fun probe_discovery分享链接_按原始路径和参数请求页面() = runBlocking {
+ // App「分享→复制链接」得到的是 /discovery/item/<id>?xsec_source=app_share&…&xsec_token=…，
+ // 页面只认这一种组合：拆出 token 重拼到 /explore/<id>?xsec_token= 会被 302 到安全拦截页
+ //（2026-12-24 实测：重拼形式 3 次请求 3 次被拦，原样请求 3 次均正常）
+        val e = startServer("image")
+        val page = "/discovery/item/$NOTE_ID?xsec_source=app_share&type=normal&xsec_token=TK"
+        pageRequestOnly = page
+        val info = e.probe("http://localhost:1$page", cookies = null)
+        assertEquals("测试图文笔记", info.title)
+        assertTrue(requestLog.contains("GET $page"))
+    }
+
+    @Test fun probe_explore链接_查询参数原样保留() = runBlocking {
+        val e = startServer("video")
+        val page = "/explore/$NOTE_ID?xsec_token=TK&xsec_source=pc_share"
+        val info = e.probe("http://localhost:1$page", cookies = null)
+        assertEquals("测试视频笔记", info.title)
+        assertTrue(requestLog.contains("GET $page"))
     }
 
     @Test fun download_images_downloadsAllNumbered() = runBlocking {
